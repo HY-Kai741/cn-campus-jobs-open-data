@@ -74,6 +74,30 @@ def main() -> int:
             if share is not None and not (0 <= float(share) <= 100):
                 errors.append(f"{key} share out of range: {item}")
 
+    if "education_inferred_jobs" in (aggregate.get("coverage") or {}):
+        errors.append("education inference must not be reported")
+    if "experience_inferred_jobs" in (aggregate.get("coverage") or {}):
+        errors.append("experience inference must not be reported")
+
+    groups = aggregate.get("groups") or {}
+    for group_name in ("by_source", "by_recruitment", "by_cell"):
+        for key, sl in (groups.get(group_name) or {}).items():
+            size = int(sl.get("sample_size") or 0)
+            if size <= 0 or size > total:
+                errors.append(f"{group_name}.{key} sample_size out of range")
+            for dist_key in ("education_dist", "experience_dist", "recruitment_type_dist"):
+                dist_sum = sum(int(item.get("count") or 0) for item in (sl.get(dist_key) or []))
+                if dist_sum != size:
+                    errors.append(f"{group_name}.{key}.{dist_key} count sum != sample_size")
+            for row in sl.get("skills") or []:
+                parts = (
+                    int(row.get("requirement_job_count") or 0)
+                    + int(row.get("duty_only_job_count") or 0)
+                    + int(row.get("section_unknown_job_count") or 0)
+                )
+                if parts != int(row.get("job_count") or 0):
+                    errors.append(f"{group_name}.{key} skill {row.get('skill_id')} section parts != job_count")
+
     for item in aggregate.get("skill_top") or []:
         for field in ("share_all", "share_matched"):
             share = item.get(field)
@@ -91,6 +115,8 @@ def main() -> int:
         jobs = clean.get("jobs") or []
         if len(jobs) != total:
             errors.append(f"clean snapshot has {len(jobs)} jobs, aggregate sample_size is {total}")
+        if any("education_inferred" in job or "experience_inferred" in job for job in jobs):
+            errors.append("clean snapshot still contains inference flags")
         if args.reproducible:
             regenerated = aggregate_jobs(jobs, load_skill_dictionary(), generated_at=meta.get("generated_at"))
             if regenerated != aggregate:

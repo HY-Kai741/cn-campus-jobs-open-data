@@ -58,15 +58,27 @@ class CleanTests(unittest.TestCase):
         self.assertIsNone(leaked)
         self.assertEqual(reason, "privacy")
 
-    def test_clean_job_infers_education_when_missing(self):
+    def test_clean_job_does_not_infer_education_or_experience(self):
         cleaned, _ = clean_job(
             make_job(
                 education_requirement="未明确",
+                experience_requirement="未明确",
                 description="岗位职责：负责数据清洗、数据整理与报表输出。任职要求：本科及以上学历，熟悉 Python，具备良好沟通能力。",
             )
         )
-        self.assertEqual(cleaned["education_requirement"], "本科")
-        self.assertTrue(cleaned["education_inferred"])
+        self.assertEqual(cleaned["education_requirement"], "未明确")
+        self.assertEqual(cleaned["experience_requirement"], "未明确")
+        self.assertNotIn("education_inferred", cleaned)
+        self.assertNotIn("experience_inferred", cleaned)
+
+    def test_clean_job_rejects_social_hire(self):
+        cleaned, reason = clean_job(make_job(recruitment_type="社招"))
+        self.assertIsNone(cleaned)
+        self.assertEqual(reason, "social_hire")
+
+    def test_netease_recruitment_type_is_not_split(self):
+        cleaned, _ = clean_job(make_job(source_key="netease", recruitment_type="校招/实习"))
+        self.assertEqual(cleaned["recruitment_type"], "校招/实习（未区分）")
 
 
 class AggregateTests(unittest.TestCase):
@@ -94,6 +106,9 @@ class AggregateTests(unittest.TestCase):
         self.assertEqual(python["requirement_job_count"], 2)
         edu_sum = sum(item["count"] for item in result["education_dist"])
         self.assertEqual(edu_sum, 2)
+        self.assertIn("by_recruitment", result["groups"])
+        self.assertIn("实习", result["groups"]["by_recruitment"])
+        self.assertIn("guopin|实习", result["groups"]["by_cell"])
 
 
 if __name__ == "__main__":

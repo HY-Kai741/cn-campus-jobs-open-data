@@ -86,39 +86,27 @@ def normalize_city(value: str) -> str:
     return " / ".join(out)[:80]
 
 
-EDU_INFER_RULES = [
-    ("博士", re.compile(r"(博士研究生|博士学历|博士及以上|博士学位|博士优先|招收博士|招聘博士)")),
-    ("硕士", re.compile(r"(硕士研究生|硕士及以上|硕士学历|硕士学位|研究生学历|硕士优先)")),
-    ("本科", re.compile(r"(本科及以上|本科学历|大学本科|本科毕业|本科生)")),
-    ("大专", re.compile(r"(大专及以上|专科学历|大学专科|高职)")),
-]
-
-
-def normalize_education(value: str, description: str) -> tuple[str, bool]:
+def normalize_education(value: str) -> str:
+    """Use the source-declared field only; never infer a minimum threshold from JD text."""
     raw = clean_text(value)
     if raw in EDU_MAP and raw not in {"", "未明确"}:
-        return EDU_MAP[raw], False
-    # conservative inference only from explicit degree phrases; first match wins
-    for label, pattern in EDU_INFER_RULES:
-        if pattern.search(description):
-            return label, True
-    return "未明确", False
+        return EDU_MAP[raw]
+    return "未明确"
 
 
-def normalize_experience(value: str, description: str, recruitment_type: str = "") -> tuple[str, bool]:
+def normalize_experience(value: str) -> str:
+    """Use the source-declared field only; never backfill from recruitment type."""
     raw = clean_text(value)
     if raw in EXP_MAP:
-        return EXP_MAP[raw], False
-    # Source field is often empty; fall back to the recruitment type (marked as inferred).
-    if recruitment_type == "实习":
-        return "实习", True
-    if recruitment_type == "校招":
-        return "校招", True
-    return "未明确", False
+        return EXP_MAP[raw]
+    return "未明确"
 
 
-def normalize_recruitment_type(value: str) -> str:
+def normalize_recruitment_type(value: str, source_key: str = "") -> str:
     text = clean_text(value)
+    # NetEase workType=1 covers campus + intern together; the API does not split them.
+    if source_key == "netease":
+        return "校招/实习（未区分）"
     if "实习" in text:
         return "实习"
     if any(k in text for k in ("校招", "校园", "应届", "正式")):
@@ -149,22 +137,19 @@ def clean_job(job: dict) -> tuple[dict | None, str]:
         return None, "fake_marker"
     if has_privacy_issue(description):
         return None, "privacy"
-    recruitment_type = normalize_recruitment_type(job.get("recruitment_type") or "")
+    source_key = str(job.get("source_key") or "")
+    recruitment_type = normalize_recruitment_type(job.get("recruitment_type") or "", source_key)
     if recruitment_type == "社招":
         return None, "social_hire"
-    edu, edu_inferred = normalize_education(job.get("education_requirement") or "", description)
-    exp, exp_inferred = normalize_experience(
-        job.get("experience_requirement") or "", description, recruitment_type
-    )
+    edu = normalize_education(job.get("education_requirement") or "")
+    exp = normalize_experience(job.get("experience_requirement") or "")
     cleaned = {
         "job_id": str(job.get("job_id") or ""),
         "title": title,
         "company_name": company,
         "location": normalize_city(job.get("location") or ""),
         "education_requirement": edu,
-        "education_inferred": edu_inferred,
         "experience_requirement": exp,
-        "experience_inferred": exp_inferred,
         "recruitment_type": recruitment_type,
         "description": description[:20000],
         "source_key": str(job.get("source_key") or ""),

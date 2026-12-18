@@ -4,13 +4,13 @@
 Only aggregate counts and shares are written. Raw descriptions, source URLs,
 job IDs and evidence text never leave this script.
 
-Output shape (data/aggregates/aggregate.json):
-- meta: sample size, sources, generated_at, collected_at
-- coverage: skill match coverage and inference counts
-- overall: skill table + education/experience/recruitment distributions
-- groups: pre-computed slices for source filter, education filter and
-  source x education combinations, so the Gallery page can filter without
-  shipping raw records.
+Data rules (after maintainer review of the Gallery work):
+- education_requirement and experience_requirement come from source fields only;
+  no inference or backfill. "未明确" is reported as-is.
+- recruitment_type is normalized per source; NetEase workType=1 is reported as
+  "校招/实习（未区分）" because the API does not separate the two.
+- Every group keeps its own sample_size and matched_jobs so shares always have
+  an explicit denominator.
 """
 
 from __future__ import annotations
@@ -172,27 +172,21 @@ class Slice:
 def aggregate_jobs(jobs: list[dict], dictionary: list[dict], generated_at: str | None = None) -> dict:
     overall = Slice()
     by_source: dict[str, Slice] = defaultdict(Slice)
-    by_education: dict[str, Slice] = defaultdict(Slice)
+    by_recruitment: dict[str, Slice] = defaultdict(Slice)
     by_cell: dict[str, Slice] = defaultdict(Slice)
     company_counter: Counter = Counter()
     location_counter: Counter = Counter()
-    edu_inferred = 0
-    exp_inferred = 0
     missing_location = 0
 
     for job in jobs:
         source = job.get("source_key") or "unknown"
-        education = job.get("education_requirement") or "未明确"
+        recruitment = job.get("recruitment_type") or "未明确"
         matches = match_skills(job.get("description") or "", dictionary)
         overall.add(job, matches)
         by_source[source].add(job, matches)
-        by_education[education].add(job, matches)
-        by_cell[f"{source}|{education}"].add(job, matches)
+        by_recruitment[recruitment].add(job, matches)
+        by_cell[f"{source}|{recruitment}"].add(job, matches)
         company_counter[job.get("company_name") or "未填"] += 1
-        if job.get("education_inferred"):
-            edu_inferred += 1
-        if job.get("experience_inferred"):
-            exp_inferred += 1
         location = job.get("location") or ""
         if not location:
             missing_location += 1
@@ -202,7 +196,6 @@ def aggregate_jobs(jobs: list[dict], dictionary: list[dict], generated_at: str |
                 location_counter[city] += 1
 
     total = overall.total
-    names = {s["skill_id"]: s["name"] for s in dictionary}
     source_dist = [
         {
             "source_key": key,
@@ -214,11 +207,10 @@ def aggregate_jobs(jobs: list[dict], dictionary: list[dict], generated_at: str |
         for key, count in overall.source.most_common()
     ]
 
-    # Only keep cells that exist, plus source-only and education-only slices.
     groups = {
         "overall": overall.to_dict(dictionary),
         "by_source": {key: sl.to_dict(dictionary) for key, sl in by_source.items()},
-        "by_education": {key: sl.to_dict(dictionary) for key, sl in by_education.items()},
+        "by_recruitment": {key: sl.to_dict(dictionary) for key, sl in by_recruitment.items()},
         "by_cell": {key: sl.to_dict(dictionary) for key, sl in by_cell.items()},
     }
 
@@ -237,8 +229,6 @@ def aggregate_jobs(jobs: list[dict], dictionary: list[dict], generated_at: str |
             "skill_matched_jobs": overall.matched,
             "skill_matched_share": _pct(overall.matched, total),
             "skill_unmatched_jobs": total - overall.matched,
-            "education_inferred_jobs": edu_inferred,
-            "experience_inferred_jobs": exp_inferred,
             "missing_location_jobs": missing_location,
         },
         "skill_top": groups["overall"]["skills"],
